@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 # --- Reranked path ---
 RERANK_MIN_SCORE = 0.02   # drop items the cross-encoder scores as clearly irrelevant
+STARVED_KEEP = 3          # see the starvation guard in evidence_filter_node
 MAX_EVIDENCE = 8          # final cap on RETRIEVED evidence (patient record is extra)
 
 # --- Fallback (bi-encoder) path ---
@@ -222,9 +223,11 @@ def evidence_filter_node(state: PipelineState) -> dict:
         query = state.get("query", "")
         if fanned_out:
             filtered = _rerank_by_sub_query(deduped, query)[:FANOUT_MAX_EVIDENCE]
+            ranked_pool = None              # computed lazily only if the guard fires
             method = "cross-encoder/fan-out"
         else:
             reranked = reranker.rerank(query, deduped, top_k=None)
+            ranked_pool = reranked          # pre-threshold order, for the guard below
             # Drop clearly-irrelevant items, then cap
             filtered = [e for e in reranked if (e.score or 0.0) >= RERANK_MIN_SCORE]
             filtered = filtered[:MAX_EVIDENCE]
@@ -233,7 +236,47 @@ def evidence_filter_node(state: PipelineState) -> dict:
         filtered = _fallback_order(deduped)
         if fanned_out:
             filtered = filtered[:FANOUT_MAX_EVIDENCE]
+        ranked_pool = deduped               # retriever order; _fallback_order thresholds
         method = "bi-encoder-fallback"
+
+    # STARVATION GUARD -------------------------------------------------------
+    # RERANK_MIN_SCORE is a RANKING heuristic being used as an ABSOLUTE GATE, and
+    # for a vaguely-worded but perfectly valid question it can reject EVERYTHING.
+    # Observed on care_mgr_04 ("Is there anything about this patient's pain
+    # medication we should be concerned about?"): retrieval returned 23 items and
+    # dedup kept 9, then every one scored under 0.02 against that vague wording,
+    # so the Answer Generator received NO retrieved grounding at all — only the
+    # injected patient record below.
+    #
+    # It answered anyway, from parametric knowledge, and cited the patient record
+    # for claims the record does not contain ("naproxen carries a labeled risk of
+    # cardiovascular events [1]"). True statements, real citation marker, wrong
+    # source. That is the false-attribution failure, reached through starvation
+    # rather than through the prompt.
+    #
+    # So: zero retrieved evidence is never an acceptable outcome when the retriever
+    # DID find candidates. Deferring to the retriever's own ordering for a few items
+    # is strictly better than handing the generator nothing and letting it improvise.
+    # The guard cannot mask a genuine empty retrieval — `deduped` being empty leaves
+    # `filtered` empty, which is the honest signal — and it is recorded in the trace
+    # so the rate is measurable rather than invisible.
+    starved = False
+    if not filtered and deduped:
+        # Use the RANKING, never another threshold. _fallback_order() re-filters on
+        # BI_ENCODER_THRESHOLD, and by this point rerank() has overwritten .score with
+        # cross-encoder values, so every item fails that unrelated bar and the guard
+        # would silently keep nothing — which is the bug it exists to prevent. (First
+        # cut of this guard did exactly that: it fired and still yielded 1 item.)
+        if ranked_pool is None:
+            ranked_pool = reranker.rerank(query, deduped, top_k=None)
+        filtered = list(ranked_pool)[:STARVED_KEEP]
+        starved = True
+        logger.warning(
+            "evidence starvation: all %d deduped items scored below "
+            "RERANK_MIN_SCORE=%.2f for query %r — keeping the retriever's top %d "
+            "rather than answering with no retrieved grounding",
+            len(deduped), RERANK_MIN_SCORE, (state.get("query") or "")[:80], len(filtered),
+        )
 
     # Inject the patient record as a first-class evidence item for clinical intents.
     # Added AFTER ranking/cap so it's always present (it's contextual grounding, not
@@ -251,7 +294,8 @@ def evidence_filter_node(state: PipelineState) -> dict:
         f"Filter: {len(raw)} raw -> {len(deduped)} deduped -> "
         f"{len(filtered)} kept ({method}, "
         f"cap={FANOUT_MAX_EVIDENCE if fanned_out else MAX_EVIDENCE}, "
-        f"patient_record={'yes' if patient_injected else 'no'})"
+        f"patient_record={'yes' if patient_injected else 'no'}"
+        + (", STARVED->retriever-order" if starved else "") + ")"
     ]
 
     return {
