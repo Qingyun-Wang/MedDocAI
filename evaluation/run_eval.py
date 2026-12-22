@@ -260,6 +260,19 @@ def _numeric(values: list) -> list[float]:
     return [v for v in values if isinstance(v, (int, float))]
 
 
+def _pipeline_model() -> str:
+    """Read the model from the pipeline rather than restating it.
+
+    This line was a hardcoded string and silently went stale when Sonnet 4.5 was
+    retired, labelling fresh reports with a model that no longer exists.
+    """
+    try:
+        from agents.llm import CLAUDE_MODEL
+        return CLAUDE_MODEL
+    except Exception:                                    # noqa: BLE001
+        return "unknown"
+
+
 def build_report(rows: list[dict], ts: str,
                  results_dir: str = RESULTS_DIR) -> tuple[str, dict]:
     """Write JSON + markdown reports. Returns (markdown, summary dict)."""
@@ -291,7 +304,7 @@ def build_report(rows: list[dict], ts: str,
         f"# MedDocAI RAGAS Evaluation — {ts}",
         "",
         f"- Questions: **{len(rows)}**   Judge: **{JUDGE_MODEL}**   "
-        f"Pipeline model: claude-sonnet-4-5",
+        f"Pipeline model: {_pipeline_model()}",
         "",
         "## Overall scores",
         "",

@@ -49,6 +49,17 @@ MODEL_PRICING_USD_PER_MTOK: dict[str, dict[str, float]] = {
         "cache_read": 0.30,
         "cache_write": 3.75,   # 5-minute TTL
     },
+    # Current model. $2/$10 per MTok; cache read 0.1x = $0.20, 5-minute cache
+    # write 1.25x = $2.50. Cheaper than the retired Sonnet 4.5 it replaced.
+    "claude-sonnet-5": {
+        "input": 2.00,
+        "output": 10.00,
+        "cache_read": 0.20,
+        "cache_write": 2.50,
+    },
+    # The retired models stay priced: query_metrics rows written before
+    # 2026-11-30 reference them, and dropping the entries would make
+    # estimate_cost_usd return None for historical rows rather than their real cost.
     "claude-sonnet-4-5": {
         "input": 3.00,
         "output": 15.00,

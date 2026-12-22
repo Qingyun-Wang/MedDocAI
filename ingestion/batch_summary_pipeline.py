@@ -52,7 +52,8 @@ logger = logging.getLogger(__name__)
 
 FHIR_DIR = "data/synthea/output_1/fhir"
 DB_PATH = "data/meddocai.db"
-CLAUDE_MODEL = "claude-sonnet-4-5-20250929"
+# Retired 2026-11-30; see the note in agents/llm.py for why Sonnet 5 and not 5.5.
+CLAUDE_MODEL = "claude-sonnet-5"
 
 # MedlinePlus Connect code system URIs
 _SNOMED_SYSTEM = "2.16.840.1.113883.6.96"
