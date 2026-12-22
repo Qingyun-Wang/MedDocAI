@@ -39,7 +39,14 @@ jobs:
     # of headroom. If this needs to get faster, raise the RAGAS judge concurrency
     # (evaluation/run_eval.py CONCURRENCY); extending the timeout again would only
     # be treating the symptom.
-    timeout-minutes: 45
+    # 90, not 45, because two things grew at once: the gated set went 10 -> 20
+    # questions, and the move off the retired Sonnet 4.5 to Sonnet 5 made a single
+    # query ~2.4x slower locally (34s -> 79s on the same warfarin question), most
+    # likely because Sonnet 5 runs adaptive thinking by default where 4.5 had none.
+    # Branch protection REQUIRES this check, so a timeout here does not just lose a
+    # run - it blocks every merge, including the fix for a production outage. Err
+    # high and tune down once a real run has been measured on the new model.
+    timeout-minutes: 90
     # Skip drafts, and skip fork PRs — a fork must never reach repo secrets.
     if: >
       github.event_name == 'workflow_dispatch' ||

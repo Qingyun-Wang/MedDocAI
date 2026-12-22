@@ -26,7 +26,20 @@ load_dotenv(dotenv_path=os.path.join(os.path.dirname(os.path.abspath(__file__)),
             override=True)
 logger = logging.getLogger(__name__)
 
-CLAUDE_MODEL = "claude-sonnet-4-5-20250929"
+# claude-sonnet-4-5-20250929 was RETIRED on 2026-11-30 and now 404s. Moved to
+# Sonnet 5, which is the drop-in: it still accepts forced tool_choice, which
+# call_claude_structured below depends on for the Router and the Reviewer, and it
+# keeps the 1024-token cacheable-prefix minimum the caching work was measured
+# against (Router 1,375 tokens caches; Reviewer ~920 still does not).
+#
+# NOT Sonnet 5.5, despite being newer and having a 512-token cache minimum that
+# WOULD finally let the Reviewer cache: forced tool_choice returns a 400 there, so
+# it needs call_claude_structured rewritten to auto + strict and the "no tool_use
+# block" path hardened. That is a behavioural change to every query, not a model
+# swap, and is tracked separately rather than shipped while the app is down.
+#
+# Sonnet 5 is also cheaper than the retired model: $2/$10 per MTok vs $3/$15.
+CLAUDE_MODEL = "claude-sonnet-5"
 
 _client: Optional[anthropic.Anthropic] = None
 
